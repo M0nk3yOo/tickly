@@ -19,7 +19,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 argon2 = "0.5"
 rand = "0.8"
 url = "2"
-webauthn-rs = "0.5"
+webauthn-rs = { version = "0.5", features = ["conditional-ui"] }
 # OpenSSL aus den Quellen bauen: funktioniert auf macOS ohne Homebrew und liefert im Docker-Image ein selbstständiges Binary
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "chrono", "uuid", "json", "migrate", "macros"] }
 chrono-tz = "0.10"
