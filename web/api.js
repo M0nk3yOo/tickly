@@ -53,10 +53,10 @@ async function webauthnCreate(name) {
   });
 }
 
-/** Mit Passkey anmelden (E-Mail bestimmt, welche Passkeys erlaubt sind). */
+/** Mit Passkey anmelden. Ohne E-Mail wählt das Gerät den Passkey; mit E-Mail werden nur dessen Passkeys angeboten. */
 async function webauthnGet(email) {
   const bad = passkeySupport(); if (bad) throw new Error(bad);
-  const start = await api('POST', '/passkey/login/start', { email });
+  const start = await api('POST', '/passkey/login/start', { email: email || null });
   const pk = start.options.publicKey;
   pk.challenge = b64uToBuf(pk.challenge);
   (pk.allowCredentials || []).forEach(c => { c.id = b64uToBuf(c.id); });

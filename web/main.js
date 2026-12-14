@@ -236,7 +236,8 @@ const H = {
   async rcDone() { closeModal(); if (S.mfaGate) return recheck(); await reload(); render(); },
   totpReset(el) { const u = S.users.find(x => x.id === el.dataset.id); confirmBox('TOTP zurücksetzen?', `${u.name} kann sich danach wieder nur mit dem Passwort anmelden und die Authenticator-App neu einrichten.`, 'Zurücksetzen', async () => { await api('POST', `/admin/users/${u.id}/reset-totp`, {}); toast('TOTP zurückgesetzt'); await reload(); S.modal = null; render(); }); },
   async passkeyLogin() {
-    const mail = $('#lg-mail').value.trim(); if (!mail) return toast('Bitte zuerst deine E-Mail-Adresse eingeben', true);
+    // Die E-Mail ist optional: ohne sie wählt das Gerät den passenden Passkey selbst aus
+    const mail = ($('#lg-mail').value || '').trim();
     const ok = await withPasskeyDialog('login', () => webauthnGet(mail)); if (ok) await enter();
   },
   async passkeyAdd() { const ok = await withPasskeyDialog('add', () => webauthnCreate()); if (ok) { toast('Passkey hinzugefügt'); if (S.mfaGate) return recheck(); await sync(); } },

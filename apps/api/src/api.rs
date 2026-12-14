@@ -20,7 +20,7 @@ use std::{collections::HashMap, sync::Arc};
 use tickly_core::*;
 use tower_http::{compression::CompressionLayer, services::{ServeDir, ServeFile}, set_header::SetResponseHeaderLayer};
 use uuid::Uuid;
-use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential};
+use webauthn_rs::prelude::{DiscoverableKey, PublicKeyCredential, RegisterPublicKeyCredential};
 
 pub type St = State<Arc<App>>;
 const COOKIE: &str = "tickly_sid";
@@ -353,11 +353,19 @@ async fn pk_register_finish(State(app): St, h: HeaderMap, Json(r): Json<PkRegFin
 }
 
 #[derive(Deserialize)]
-struct PkLoginStart { email: String }
+struct PkLoginStart { email: Option<String> }
 
 async fn pk_login_start(State(app): St, Extension(ip): Extension<ClientIp>, Json(r): Json<PkLoginStart>) -> Res<Json<Value>> {
     netsec::guard(&app, ip).await?;
-    let Some(u) = db::user_by_email(&app.pool, &r.email).await? else { return not_found("Für diese E-Mail ist kein Passkey eingerichtet. Hast du bei der Registrierung keinen Passkey angelegt, nutze „Passwort vergessen“ oder bitte einen Administrator um ein neues Passwort.") };
+    // Ohne E-Mail-Adresse: der Passkey (Gerät) liefert die Kennung des Kontos selbst mit
+    let email = r.email.as_deref().map(str::trim).unwrap_or("");
+    if email.is_empty() {
+        let (options, state) = app.webauthn.start_discoverable_authentication().map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("Passkey-Start fehlgeschlagen: {e}")))?;
+        let id = Uuid::new_v4().to_string();
+        app.disc_states.lock().unwrap().insert(id.clone(), state);
+        return Ok(Json(json!({ "id": id, "options": options })));
+    }
+    let Some(u) = db::user_by_email(&app.pool, email).await? else { return not_found("Für diese E-Mail ist kein Passkey eingerichtet. Hast du bei der Registrierung keinen Passkey angelegt, nutze „Passwort vergessen“ oder bitte einen Administrator um ein neues Passwort.") };
     if let Some(e) = status_error(&u) { return Err(e) }
     let creds = db::creds(&app.pool, &u.id).await?;
     if creds.is_empty() { return not_found("Für diese E-Mail ist kein Passkey eingerichtet. Hast du bei der Registrierung keinen Passkey angelegt, nutze „Passwort vergessen“ oder bitte einen Administrator um ein neues Passwort.") }
@@ -373,12 +381,33 @@ struct PkLoginFinish { id: String, credential: PublicKeyCredential }
 
 async fn pk_login_finish(State(app): St, h: HeaderMap, Extension(ip): Extension<ClientIp>, Json(r): Json<PkLoginFinish>) -> Res<Response> {
     netsec::guard(&app, ip).await?;
-    let Some((uid, state)) = app.auth_states.lock().unwrap().remove(&r.id) else { return bad("Die Anmeldung ist abgelaufen – bitte erneut versuchen") };
-    let res = match app.webauthn.finish_passkey_authentication(&r.credential, &state) {
-        Ok(res) => res,
-        Err(e) => {
-            netsec::failure(&app, "passkey", ip, &h, Some(&uid), None, &format!("Passkey abgelehnt: {e}")).await;
-            return unauthorized(format!("Passkey-Anmeldung fehlgeschlagen: {e}"));
+    let disc = app.disc_states.lock().unwrap().remove(&r.id);
+    let (uid, res) = if let Some(state) = disc {
+        // Anmeldung ohne E-Mail: Konto über die im Passkey gespeicherte Kennung finden
+        let (wid, _) = match app.webauthn.identify_discoverable_authentication(&r.credential) {
+            Ok(x) => x,
+            Err(e) => { netsec::failure(&app, "passkey", ip, &h, None, None, &format!("Passkey abgelehnt: {e}")).await; return unauthorized(format!("Passkey-Anmeldung fehlgeschlagen: {e}")) }
+        };
+        let Some(u) = sqlx::query_as::<_, db::UserRow>("SELECT * FROM users WHERE webauthn_id = $1").bind(wid).fetch_optional(&app.pool).await? else {
+            netsec::failure(&app, "passkey", ip, &h, None, None, "Passkey abgelehnt: unbekanntes Konto").await;
+            return unauthorized("Passkey-Anmeldung fehlgeschlagen: Dieser Passkey gehört zu keinem Konto.")
+        };
+        let keys: Vec<DiscoverableKey> = db::creds(&app.pool, &u.id).await?.iter().map(|c| DiscoverableKey::from(&c.passkey.0)).collect();
+        match app.webauthn.finish_discoverable_authentication(&r.credential, state, &keys) {
+            Ok(res) => (u.id, res),
+            Err(e) => {
+                netsec::failure(&app, "passkey", ip, &h, Some(&u.id), None, &format!("Passkey abgelehnt: {e}")).await;
+                return unauthorized(format!("Passkey-Anmeldung fehlgeschlagen: {e}"));
+            }
+        }
+    } else {
+        let Some((uid, state)) = app.auth_states.lock().unwrap().remove(&r.id) else { return bad("Die Anmeldung ist abgelaufen – bitte erneut versuchen") };
+        match app.webauthn.finish_passkey_authentication(&r.credential, &state) {
+            Ok(res) => (uid, res),
+            Err(e) => {
+                netsec::failure(&app, "passkey", ip, &h, Some(&uid), None, &format!("Passkey abgelehnt: {e}")).await;
+                return unauthorized(format!("Passkey-Anmeldung fehlgeschlagen: {e}"));
+            }
         }
     };
     let Some(u) = db::user_by_id(&app.pool, &uid).await? else { return unauthorized("Benutzer existiert nicht mehr") };

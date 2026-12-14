@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.9.20
+
+Aktualisierung von 0.9.19: Nur Server und Weboberfläche ändern sich, der Companion bleibt gleich. Keine Datenbankänderung.
+
+- **Anmeldung mit Passkey ohne E-Mail-Adresse.** „Mit Passkey anmelden“ verlangt die E-Mail nicht mehr: Das Gerät bietet den passenden Passkey selbst an, der Server erkennt das Konto am Passkey. Wer die E-Mail trotzdem einträgt, bekommt weiterhin nur dessen Passkeys angeboten. Passkeys, die ohne speicherbare Kennung auf einem Sicherheitsschlüssel liegen, brauchen weiter die E-Mail.
+
 ## 0.9.19
 
 Aktualisierung von 0.9.18: Server, Weboberfläche und Companion ändern sich. Der Server legt beim Start die neue Tabelle für API-Schlüssel an (Migration `0016`, automatisch; sie ist in Sicherung und Wiederherstellung enthalten). Die Korrekturen am Companion (gesperrter Mac, Windows-Herunterfahren) wirken erst mit dem neuen Companion.

@@ -5,7 +5,7 @@ use chrono_tz::Tz;
 use serde_json::json;
 use sqlx::PgPool;
 use std::{collections::HashMap, path::PathBuf, sync::Mutex, time::Instant};
-use webauthn_rs::prelude::{PasskeyAuthentication, PasskeyRegistration, Url, Webauthn, WebauthnBuilder};
+use webauthn_rs::prelude::{DiscoverableAuthentication, PasskeyAuthentication, PasskeyRegistration, Url, Webauthn, WebauthnBuilder};
 
 pub const DEFAULT_DEMO_PASSWORD: &str = "demo-passwort";
 /// Mindestlänge für Passwörter; Administratoren können sie nur erhöhen.
@@ -115,6 +115,8 @@ pub struct App {
     pub webauthn: Webauthn,
     pub reg_states: Mutex<HashMap<String, (String, PasskeyRegistration)>>,
     pub auth_states: Mutex<HashMap<String, (String, PasskeyAuthentication)>>,
+    /// Anmeldung ohne E-Mail: der Passkey selbst verrät das Konto
+    pub disc_states: Mutex<HashMap<String, DiscoverableAuthentication>>,
     /// Fehlversuche beim Koppeln (Zeitpunkt des Fensters, Anzahl) – bremst das Raten von Kopplungscodes.
     pub pair_fails: Mutex<(Instant, u32)>,
     /// Zweiter Anmeldeschritt: Ticket → (Benutzer, ausgestellt, Versuche)
@@ -136,7 +138,7 @@ impl App {
             .rp_name("Tickly")
             .build()
             .expect("WebAuthn konnte nicht gebaut werden");
-        App { cfg, pool, webauthn, reg_states: Default::default(), auth_states: Default::default(), pair_fails: Mutex::new((Instant::now(), 0)), mfa_tickets: Default::default(), mfa_fails: Default::default(), setup_code: Default::default(), origin_hits: Default::default(), fake_key: { let mut k = [0u8; 32]; k[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes()); k[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes()); k } }
+        App { cfg, pool, webauthn, reg_states: Default::default(), auth_states: Default::default(), disc_states: Default::default(), pair_fails: Mutex::new((Instant::now(), 0)), mfa_tickets: Default::default(), mfa_fails: Default::default(), setup_code: Default::default(), origin_hits: Default::default(), fake_key: { let mut k = [0u8; 32]; k[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes()); k[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes()); k } }
     }
 
     /// „Jetzt“ als (Datum, Minuten seit Mitternacht). Im Demo-Modus gilt das feste Datum und die Uhrzeit des Clients.
